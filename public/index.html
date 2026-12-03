@@ -48,6 +48,12 @@
     </section>
 
     <section id="results" hidden>
+      <div class="checked card" id="checked" hidden>
+        <p class="eyebrow" id="checkedTitle">검사한 라벨</p>
+        <ul class="checked-list" id="checkedList"></ul>
+        <p class="hint">사진을 누르면 크게 볼 수 있어요.</p>
+      </div>
+
       <div class="summary card">
         <div class="face" id="face"></div>
         <div class="summary-text">
@@ -68,6 +74,18 @@
       </details>
     </section>
   </main>
+
+  <button class="btn primary peek" id="peek" type="button" hidden>올린 라벨 보기</button>
+
+  <dialog class="viewer" id="viewer" aria-labelledby="viewerTitle">
+    <div class="viewer-bar">
+      <strong id="viewerTitle">올린 라벨</strong>
+      <div class="viewer-tabs" id="viewerTabs"></div>
+      <span class="viewer-tip">사진을 누르면 확대/축소돼요</span>
+      <button class="btn ghost small" id="viewerClose" type="button">닫기</button>
+    </div>
+    <div class="viewer-body" id="viewerBody"><img id="viewerImg" class="fit" alt=""></div>
+  </dialog>
 
   <footer>
     labeling.seoul은 법률 자문이 아니에요. 출시 전 최종 라벨은 규제 전문가의 검토를 받으세요.

@@ -10,6 +10,7 @@ const PANEL = { front: '앞면', info: '정보 패널', claim: '표현', process
 const MAX = 5;
 let picked = [];     // [{ base64, mediaType, pieces: [{ base64, mediaType }] }]
 let lastResult = null;
+let checkedImages = []; // [{ thumb, src }] — the photos behind the results on screen
 let filter = 'all';
 
 // ---------- upload ----------
@@ -51,7 +52,7 @@ const TILE = 1600, OVERLAP = 400, LAYOUT_MAX = 3600;
 function loadImage(file) {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.onload = () => { URL.revokeObjectURL(img.src); resolve(img); };
+    img.onload = () => { URL.revokeObjectURL(img.src); resolve(img); }; // decoding copy only
     img.onerror = reject;
     img.src = URL.createObjectURL(file);
   });
@@ -78,20 +79,25 @@ async function prepare(file) {
   const img = await loadImage(file);
   const long = Math.max(img.width, img.height);
   const overview = encode(img, Math.min(1, TILE / long));
-  if (long <= TILE) return { ...overview, pieces: [overview] };
+  const url = URL.createObjectURL(file); // full-size original for the results viewer
+  if (long <= TILE) return { ...overview, url, pieces: [overview] };
   const scale = Math.min(1, LAYOUT_MAX / long);
   const W = img.width * scale, H = img.height * scale;
   const tiles = [];
   for (const y of starts(H)) for (const x of starts(W)) {
     tiles.push(encode(img, scale, x / scale, y / scale, Math.min(TILE, W - x) / scale, Math.min(TILE, H - y) / scale));
   }
-  return { ...overview, pieces: [overview, ...tiles] };
+  return { ...overview, url, pieces: [overview, ...tiles] };
 }
 
-$('run').addEventListener('click', () => picked.length && check(readAndJudge));
-$('sample').addEventListener('click', () => check(() => post({ sample: true, alternatePanel: $('alt').checked })));
+$('run').addEventListener('click', () => {
+  if (!picked.length) return;
+  const images = picked.map((p) => ({ thumb: `data:${p.mediaType};base64,${p.base64}`, src: p.url }));
+  check(readAndJudge, images);
+});
+$('sample').addEventListener('click', () => check(() => post({ sample: true, alternatePanel: $('alt').checked }), []));
 $('again').addEventListener('click', () => {
-  $('results').hidden = true; $('upload').hidden = false;
+  $('results').hidden = true; $('upload').hidden = false; $('peek').hidden = true;
   window.scrollTo({ top: 0, behavior: 'smooth' });
 });
 
@@ -129,11 +135,13 @@ async function readAndJudge() {
   return post({ parts: read, alternatePanel: $('alt').checked });
 }
 
-async function check(run) {
+async function check(run, images) {
   showError('');
   $('upload').hidden = true; $('results').hidden = true; $('loading').hidden = false;
   try {
     lastResult = await run(); filter = 'all';
+    checkedImages = images;
+    renderChecked();
     render();
     $('results').hidden = false;
   } catch (err) {
@@ -146,6 +154,41 @@ async function check(run) {
 }
 
 function showError(msg) { $('error').textContent = msg; $('error').hidden = !msg; }
+
+// ---------- the label that was checked ----------
+// Shown at the top of the results so each finding can be compared with the photo.
+function renderChecked() {
+  const box = $('checked');
+  box.hidden = !checkedImages.length;
+  $('checkedTitle').textContent = `검사한 라벨 · 사진 ${checkedImages.length}장`;
+  $('checkedList').innerHTML = checkedImages.map((im, i) => `<li><button type="button" data-i="${i}" aria-label="사진 ${i + 1} 크게 보기"><img src="${im.thumb}" alt="검사한 라벨 사진 ${i + 1}"><span class="n">${i + 1}</span></button></li>`).join('');
+  $('checkedList').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => openViewer(+b.dataset.i)));
+}
+
+// "올린 라벨 보기" appears once the photos have scrolled out of view.
+const peekWatch = new IntersectionObserver(([e]) => {
+  $('peek').hidden = e.isIntersecting || $('results').hidden || !checkedImages.length;
+});
+peekWatch.observe($('checked'));
+$('peek').addEventListener('click', () => openViewer(0));
+
+function openViewer(i) {
+  const im = checkedImages[i];
+  if (!im) return;
+  const img = $('viewerImg');
+  img.src = im.src || im.thumb;
+  img.alt = `검사한 라벨 사진 ${i + 1}`;
+  img.classList.add('fit');
+  $('viewerTitle').textContent = checkedImages.length > 1 ? '올린 라벨' : '올린 라벨 사진';
+  $('viewerTabs').innerHTML = checkedImages.length > 1
+    ? checkedImages.map((_, k) => `<button type="button" data-i="${k}" aria-pressed="${k === i}">사진 ${k + 1}</button>`).join('')
+    : '';
+  $('viewerTabs').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => openViewer(+b.dataset.i)));
+  if (!$('viewer').open) $('viewer').showModal();
+}
+$('viewerImg').addEventListener('click', () => $('viewerImg').classList.toggle('fit'));
+$('viewerClose').addEventListener('click', () => $('viewer').close());
+$('viewer').addEventListener('click', (e) => { if (e.target === $('viewer')) $('viewer').close(); });
 
 // ---------- results ----------
 function render() {

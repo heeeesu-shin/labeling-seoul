@@ -104,6 +104,29 @@ main { max-width: 960px; margin: 0 auto; padding: 0 max(16px, 3vw) 48px; display
 .read dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .read dd.empty { color: var(--miss-fg); }
 
+/* The label that was checked: shown at the top of the results and in a viewer. */
+.checked { display: grid; gap: 12px; }
+.checked .eyebrow, .checked .hint { margin: 0; }
+.checked .hint { color: var(--muted); font-size: 13px; }
+.checked-list { list-style: none; margin: 0; padding: 0; display: flex; gap: 12px; overflow-x: auto; }
+.checked-list button { position: relative; display: block; padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); overflow: hidden; cursor: zoom-in; }
+.checked-list img { display: block; height: 220px; width: auto; max-width: min(560px, 80vw); object-fit: contain; }
+.checked-list .n { position: absolute; left: 8px; bottom: 8px; background: var(--card); border-radius: 999px; padding: 0 8px; font-size: 12px; font-weight: 600; }
+.checked-list button:focus-visible, .viewer-tabs button:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+
+.peek { position: fixed; right: max(16px, 3vw); bottom: 20px; z-index: 5; box-shadow: 0 6px 20px rgba(30,30,30,.18); }
+
+.viewer { width: min(1200px, 96vw); max-height: 94vh; padding: 0; border: none; border-radius: var(--r); background: var(--card); color: var(--ink); }
+.viewer::backdrop { background: rgba(30,30,30,.6); }
+.viewer-bar { position: sticky; top: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 14px 18px; border-bottom: 1px solid var(--line); background: var(--card); }
+.viewer-tabs { display: flex; gap: 6px; }
+.viewer-tabs button { border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 4px 12px; font-size: 13px; cursor: pointer; }
+.viewer-tabs button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+.viewer-tip { margin-left: auto; color: var(--muted); font-size: 13px; }
+.viewer-body { overflow: auto; max-height: calc(94vh - 64px); background: var(--bg); display: grid; place-items: center; }
+.viewer-body img { display: block; cursor: zoom-out; }
+.viewer-body img.fit { max-width: 100%; max-height: calc(94vh - 64px); cursor: zoom-in; }
+
 footer { max-width: 960px; margin: 0 auto; padding: 0 max(16px, 3vw) 40px; color: var(--muted); font-size: 13px; }
 
 @media (max-width: 640px) {
@@ -113,4 +136,6 @@ footer { max-width: 960px; margin: 0 auto; padding: 0 max(16px, 3vw) 40px; color
   .face svg { width: 72px; height: 72px; }
   .read dl { grid-template-columns: 1fr; gap: 2px; }
   .read dd { margin-bottom: 8px; }
+  .checked-list img { height: 160px; }
+  .viewer-tip { display: none; }
 }

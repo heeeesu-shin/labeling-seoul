@@ -8,7 +8,7 @@ const STATUS = {
 };
 const PANEL = { front: '앞면', info: '정보 패널', claim: '표현', process: '절차' };
 const MAX = 5;
-let picked = [];     // [{ base64, mediaType, url }]
+let picked = [];     // [{ base64, mediaType, pieces: [{ base64, mediaType }] }]
 let lastResult = null;
 let filter = 'all';
 
@@ -27,7 +27,7 @@ async function addFiles(files) {
   const room = MAX - picked.length;
   if (images.length > room) showError(`사진은 ${MAX}장까지 올릴 수 있어요.`);
   for (const f of images.slice(0, Math.max(0, room))) {
-    try { picked.push(await shrink(f)); } catch { showError('이미지를 열지 못했어요. 다른 파일로 시도해 주세요.'); }
+    try { picked.push(await prepare(f)); } catch { showError('이미지를 열지 못했어요. 다른 파일로 시도해 주세요.'); }
   }
   renderThumbs();
 }
@@ -41,44 +41,99 @@ function renderThumbs() {
   $('run').textContent = picked.length ? `사진 ${picked.length}장 검사하기` : '검사하기';
 }
 
-// Keep uploads small enough for serverless limits while staying readable.
-function shrink(file, max = 1600) {
+// ---------- preparing photos ----------
+// Claude reads images at about 1600px on the long side. A whole package layout
+// shrunk to that size makes small print unreadable, so a large image is also cut
+// into overlapping 1600px tiles (from a copy at most 3600px long). Each tile is
+// read on its own and the readings are merged on the server.
+const TILE = 1600, OVERLAP = 400, LAYOUT_MAX = 3600;
+
+function loadImage(file) {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.onload = () => {
-      const scale = Math.min(1, max / Math.max(img.width, img.height));
-      const c = document.createElement('canvas');
-      c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
-      const g = c.getContext('2d');
-      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
-      g.drawImage(img, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(img.src);
-      resolve({ base64: c.toDataURL('image/jpeg', 0.85).split(',')[1], mediaType: 'image/jpeg' });
-    };
+    img.onload = () => { URL.revokeObjectURL(img.src); resolve(img); };
     img.onerror = reject;
     img.src = URL.createObjectURL(file);
   });
 }
 
-$('run').addEventListener('click', () => picked.length && check({ images: picked }));
-$('sample').addEventListener('click', () => check({ sample: true }));
+// Draws part of the image (sx, sy, sw, sh in source pixels) at the given scale.
+function encode(img, scale, sx = 0, sy = 0, sw = img.width, sh = img.height) {
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(sw * scale)); c.height = Math.max(1, Math.round(sh * scale));
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  return { base64: c.toDataURL('image/jpeg', 0.85).split(',')[1], mediaType: 'image/jpeg' };
+}
+
+// Start positions of evenly spread tiles covering `length` pixels.
+function starts(length) {
+  if (length <= TILE) return [0];
+  const n = Math.ceil((length - TILE) / (TILE - OVERLAP)) + 1;
+  return Array.from({ length: n }, (_, i) => Math.round((i * (length - TILE)) / (n - 1)));
+}
+
+async function prepare(file) {
+  const img = await loadImage(file);
+  const long = Math.max(img.width, img.height);
+  const overview = encode(img, Math.min(1, TILE / long));
+  if (long <= TILE) return { ...overview, pieces: [overview] };
+  const scale = Math.min(1, LAYOUT_MAX / long);
+  const W = img.width * scale, H = img.height * scale;
+  const tiles = [];
+  for (const y of starts(H)) for (const x of starts(W)) {
+    tiles.push(encode(img, scale, x / scale, y / scale, Math.min(TILE, W - x) / scale, Math.min(TILE, H - y) / scale));
+  }
+  return { ...overview, pieces: [overview, ...tiles] };
+}
+
+$('run').addEventListener('click', () => picked.length && check(readAndJudge));
+$('sample').addEventListener('click', () => check(() => post({ sample: true, alternatePanel: $('alt').checked })));
 $('again').addEventListener('click', () => {
   $('results').hidden = true; $('upload').hidden = false;
   window.scrollTo({ top: 0, behavior: 'smooth' });
 });
 
-async function check(payload) {
+async function post(payload) {
+  const res = await fetch('/api/check', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || '검사하지 못했어요. 잠시 후 다시 시도해 주세요.');
+  return data;
+}
+
+// Reads every photo and tile (4 at a time), then sends the readings to be judged.
+async function readAndJudge() {
+  const pieces = picked.flatMap((p) => p.pieces);
+  let done = 0, firstError = null;
+  const progress = () => { $('loadingText').textContent = pieces.length > 1 ? `라벨을 읽고 있어요… (${done}/${pieces.length})` : '라벨을 읽고 규정과 대조하고 있어요…'; };
+  progress();
+  const parts = new Array(pieces.length).fill(null);
+  let next = 0;
+  const worker = async () => {
+    while (next < pieces.length) {
+      const i = next++;
+      try { parts[i] = (await post({ images: [pieces[i]], extractOnly: true })).part; }
+      catch (err) { firstError = firstError ?? err; }
+      done++; progress();
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, pieces.length) }, worker));
+  const read = parts.filter(Boolean);
+  if (!read.length) throw firstError ?? new Error('라벨을 읽지 못했어요. 잠시 후 다시 시도해 주세요.');
+  $('loadingText').textContent = '규정과 대조하고 있어요…';
+  return post({ parts: read, alternatePanel: $('alt').checked });
+}
+
+async function check(run) {
   showError('');
   $('upload').hidden = true; $('results').hidden = true; $('loading').hidden = false;
   try {
-    const res = await fetch('/api/check', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ...payload, alternatePanel: $('alt').checked }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || '검사하지 못했어요. 잠시 후 다시 시도해 주세요.');
-    lastResult = data; filter = 'all';
+    lastResult = await run(); filter = 'all';
     render();
     $('results').hidden = false;
   } catch (err) {
@@ -86,6 +141,7 @@ async function check(payload) {
     showError(err.message);
   } finally {
     $('loading').hidden = true;
+    $('loadingText').textContent = '라벨을 읽고 규정과 대조하고 있어요…';
   }
 }
 
@@ -102,7 +158,9 @@ function render() {
   $('counts').innerHTML = ['missing', 'check', 'unseen', 'pass', 'na']
     .filter((s) => counts[s] || s !== 'unseen')
     .map((s) => `<span class="count s-${s}">${STATUS[s].label} ${counts[s]}</span>`).join('')
-    + (counts.unseen ? `<p class="hint-add">사진에 안 보인 면이 있어서 ${counts.unseen}개 항목은 판단하지 못했어요. 앞면과 옆면 사진을 추가하면 더 정확해져요.</p>` : '');
+    + ((lastResult.notices ?? []).length
+      ? lastResult.notices.map((n) => `<p class="hint-add">${esc(n)}</p>`).join('')
+      : counts.unseen ? `<p class="hint-add">사진에 안 보인 면이 있어서 ${counts.unseen}개 항목은 판단하지 못했어요. 앞면과 옆면 사진을 추가하면 더 정확해져요.</p>` : '');
 
   const tabs = [['all', `전체 ${items.length}`], ...['missing', 'check', 'unseen', 'pass', 'na'].filter((s) => counts[s]).map((s) => [s, `${STATUS[s].label} ${counts[s]}`])];
   $('filters').innerHTML = tabs.map(([k, l]) => `<button class="chip" role="tab" data-f="${k}" aria-selected="${filter === k}">${l}</button>`).join('');
